@@ -1,6 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
+import {
+  extractDriveFileId as sharedExtractDriveFileId,
+  setDriveFileDownloadRestriction,
+} from "../_shared/googleDrive.ts";
+
 // ─── CORS Headers ────────────────────────────────────────────────────────────
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -148,6 +153,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
           deletedFileId: fileId,
           message: "Archivo eliminado exitosamente de Google Drive.",
         });
+      }
+
+      if (body.action === "update_download_permission") {
+        const fileId = sharedExtractDriveFileId(body.fileId || body.fileUrl);
+        if (!fileId) {
+          return jsonResponse({ error: "No se pudo identificar el archivo en Google Drive." }, 400);
+        }
+        const allowDownloadFlag = body.allowDownload === true || body.allowDownload === "true";
+        const ok = await setDriveFileDownloadRestriction(accessToken, fileId, allowDownloadFlag);
+        return jsonResponse({ success: ok, fileId, allowDownload: allowDownloadFlag });
       }
     }
 
@@ -302,6 +317,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const metadata: Record<string, unknown> = {
       name: formattedFileName,
       mimeType: file.type || "application/pdf",
+      copyRequiresWriterPermission: !allowDownload,
     };
 
     if (targetFolderId) {
@@ -367,24 +383,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const fileId = driveFile.id;
     const previewUrl = `https://drive.google.com/file/d/${fileId}/preview`;
 
-    // 9. Asignar permiso público de lectura para que los estudiantes lo vean en el iframe sin pedir permisos
+    // 9. Mantener el archivo privado (hereda permisos reader por correo desde la carpeta del curso)
+    //    y aplicar restricción anti-descarga en Google Drive cuando allow_download es false.
     try {
-      await fetch(
-        `https://www.googleapis.com/drive/v3/files/${fileId}/permissions?supportsAllDrives=true`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            role: "reader",
-            type: "anyone",
-          }),
-        },
-      );
+      await setDriveFileDownloadRestriction(accessToken, fileId, allowDownload);
     } catch (permErr) {
-      console.warn("Aviso: no se pudo asignar permiso público automático:", permErr);
+      console.warn("Aviso: no se pudo aplicar restricción de descarga en Drive:", permErr);
     }
 
     // 10. Guardar en la tabla 'resources' de Supabase

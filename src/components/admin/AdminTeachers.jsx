@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabaseClient';
+import { syncDrivePermission } from '@/services/accessService';
 import { X, CheckCircle, Plus, Trash2, GraduationCap, MapPin, Phone, Eye, UserPlus, Search, Users, AlertCircle } from 'lucide-react';
 import { ConfirmModal } from './AdminShared';
 import { Link } from 'react-router-dom';
@@ -80,6 +81,9 @@ export function AssignTeacherDrawer({ programId, programTitle, assignedTeachers,
         program_id: programId,
       }]);
       if (error) throw error;
+      if (teacher.user_id) {
+        syncDrivePermission({ action: 'grant', userId: teacher.user_id, programId });
+      }
       setSuccessMsg(`✓ Profesor ${teacher.name} asignado correctamente.`);
       setAllTeachers(prev => prev.filter(t => t.id !== teacher.id));
       if (onRefresh) onRefresh();
@@ -417,6 +421,9 @@ export default function ProfesoresTab({ teachers = [], loading, onRefresh, progr
         .eq('student_id', teacherToUnassign.user_id);
 
       if (error) throw error;
+      if (teacherToUnassign.user_id) {
+        syncDrivePermission({ action: 'revoke', userId: teacherToUnassign.user_id, programId });
+      }
       setTeacherToUnassign(null);
       if (onRefresh) onRefresh();
     } catch (err) {

@@ -2,10 +2,17 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useAuth } from '@/context/AuthContext';
 import { supabase } from '@/lib/supabaseClient';
 import {
+  fetchAccessRequests,
+  approveAccessRequest,
+  rejectAccessRequest,
+  deleteAccessRequest,
+  syncDrivePermission,
+} from '@/services/accessService';
+import {
   UserPlus, Users, GraduationCap, ShieldAlert, X, Mail,
   Pencil, Trash2, CheckCircle, BookOpen, PhoneCall, Globe,
   ToggleLeft, ToggleRight, Send, RefreshCw, Eye, EyeOff, ChevronDown,
-  AlertTriangle, Clock
+  AlertTriangle, Clock, UserCheck, XCircle, FolderCheck
 } from "lucide-react";
 import "./AdminPanel.css";
 
@@ -672,9 +679,11 @@ function StudentDrawer({ isOpen, onClose, student, onRefresh, onDeleteRequest, o
       if (isEnrolled) {
         await supabase.from("enrollments").delete().eq("student_id", student.id).eq("program_id", programId);
         setEnrollments(prev => prev.filter(id => id !== programId));
+        syncDrivePermission({ action: "revoke", userId: student.id, programId });
       } else {
         await supabase.from("enrollments").insert([{ student_id: student.id, program_id: programId }]);
         setEnrollments(prev => [...prev, programId]);
+        syncDrivePermission({ action: "grant", userId: student.id, programId });
       }
       onRefresh?.();
     } catch (err) { console.error(err); }
@@ -921,9 +930,11 @@ function TeacherDrawer({ isOpen, onClose, teacher, onRefresh, onDeleteRequest, o
     if (isAssigned) {
       await supabase.from("enrollments").delete().eq("student_id", teacher.id).eq("program_id", programId);
       setAssignedPrograms(prev => prev.filter(id => id !== programId));
+      syncDrivePermission({ action: "revoke", userId: teacher.id, programId });
     } else {
       await supabase.from("enrollments").insert([{ student_id: teacher.id, program_id: programId }]);
       setAssignedPrograms(prev => [...prev, programId]);
+      syncDrivePermission({ action: "grant", userId: teacher.id, programId });
     }
     onRefresh?.();
   };
@@ -1129,12 +1140,259 @@ function TeacherDrawer({ isOpen, onClose, teacher, onRefresh, onDeleteRequest, o
   );
 }
 
+// ─── Modales para Solicitudes de Acceso con Google ───────────
+function ApproveRequestModal({ isOpen, onClose, request, programs = [], onSuccess }) {
+  const [role, setRole] = useState("student");
+  const [selectedPrograms, setSelectedPrograms] = useState([]);
+  const [area, setArea] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (isOpen && request) {
+      setRole("student");
+      setSelectedPrograms([]);
+      setArea("");
+      setError("");
+    }
+  }, [isOpen, request]);
+
+  if (!isOpen || !request) return null;
+
+  const toggleProgram = (pid) => {
+    setSelectedPrograms(prev =>
+      prev.includes(pid) ? prev.filter(id => id !== pid) : [...prev, pid]
+    );
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSubmitting(true);
+    try {
+      const res = await approveAccessRequest({
+        requestId: request.id,
+        role,
+        programIds: selectedPrograms,
+        area,
+      });
+      onSuccess?.(res, request, role);
+      onClose();
+    } catch (err) {
+      setError(err?.message || "No se pudo aprobar la solicitud.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.58)", backdropFilter: "blur(3px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1300, padding: "1rem" }}>
+      <div style={{ width: "100%", maxWidth: "520px", background: "#FFFFFF", borderRadius: "16px", overflow: "hidden", boxShadow: "0 24px 48px rgba(0,0,0,0.25)" }}>
+        <div style={{ background: "linear-gradient(135deg, #14213D 0%, #1d325e 100%)", padding: "1.25rem 1.5rem", display: "flex", justifyContent: "space-between", alignItems: "center", color: "white" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+            <UserCheck size={20} color="#FCA311" />
+            <div>
+              <div style={{ fontSize: "0.68rem", color: "rgba(255,255,255,0.7)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>Aprobar Solicitud</div>
+              <h3 style={{ margin: 0, color: "white", fontWeight: 800, fontSize: "1.05rem" }}>{request.full_name}</h3>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} style={{ color: "rgba(255,255,255,0.75)", background: "none", border: "none", cursor: "pointer" }}><X size={20} /></button>
+        </div>
+
+        <form onSubmit={handleSubmit} style={{ padding: "1.5rem", display: "flex", flexDirection: "column", gap: "1rem" }}>
+          {error && (
+            <div style={{ background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", padding: "0.65rem 0.85rem", borderRadius: "8px", fontSize: "0.82rem", fontWeight: 600 }}>
+              {error}
+            </div>
+          )}
+
+          <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "10px", padding: "0.75rem 0.95rem", fontSize: "0.82rem", color: "#334155" }}>
+            <strong>Cuenta de Google:</strong> {request.email}
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#14213D", marginBottom: "0.45rem" }}>Rol en la plataforma</label>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.6rem" }}>
+              {[
+                { id: "student", label: "Estudiante", icon: <Users size={15} /> },
+                { id: "teacher", label: "Profesor", icon: <GraduationCap size={15} /> },
+              ].map(opt => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setRole(opt.id)}
+                  style={{
+                    padding: "0.65rem 0.9rem",
+                    borderRadius: "8px",
+                    border: role === opt.id ? "2px solid #14213D" : "1px solid #CBD5E1",
+                    background: role === opt.id ? "rgba(20,33,61,0.06)" : "#FFFFFF",
+                    color: "#14213D",
+                    fontWeight: 700,
+                    fontSize: "0.84rem",
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "0.45rem",
+                  }}
+                >
+                  {opt.icon} {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {role === "teacher" && (
+            <div>
+              <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#14213D", marginBottom: "0.3rem" }}>Área académica (opcional)</label>
+              <input
+                type="text"
+                value={area}
+                onChange={e => setArea(e.target.value)}
+                placeholder="Ej. Iluminación Hospitalaria, Alta Tensión..."
+                style={{ width: "100%", padding: "0.55rem 0.8rem", border: "1px solid #CBD5E1", borderRadius: "8px", fontSize: "0.84rem", boxSizing: "border-box" }}
+              />
+            </div>
+          )}
+
+          <div>
+            <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#14213D", marginBottom: "0.45rem" }}>
+              Asignar programas (habilita acceso privado en Google Drive)
+            </label>
+            <div style={{ maxHeight: "200px", overflowY: "auto", border: "1px solid #E2E8F0", borderRadius: "10px", padding: "0.45rem", display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+              {programs.length === 0 ? (
+                <div style={{ padding: "0.75rem", fontSize: "0.8rem", color: "#64748B", textAlign: "center" }}>No hay programas creados.</div>
+              ) : programs.map(p => {
+                const checked = selectedPrograms.includes(p.id);
+                const hasDrive = Boolean(p.drive_folder_id);
+                return (
+                  <label
+                    key={p.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "0.5rem",
+                      padding: "0.55rem 0.7rem",
+                      borderRadius: "8px",
+                      background: checked ? "rgba(252,163,17,0.10)" : "#FFFFFF",
+                      border: `1px solid ${checked ? "#FCA311" : "#E2E8F0"}`,
+                      cursor: "pointer",
+                      fontSize: "0.82rem",
+                    }}
+                  >
+                    <span style={{ display: "flex", alignItems: "center", gap: "0.5rem", color: "#14213D", fontWeight: 600 }}>
+                      <input type="checkbox" checked={checked} onChange={() => toggleProgram(p.id)} />
+                      <span>{p.title}</span>
+                    </span>
+                    <span style={{
+                      fontSize: "0.68rem",
+                      fontWeight: 700,
+                      padding: "0.15rem 0.45rem",
+                      borderRadius: "999px",
+                      background: hasDrive ? "#dcfce7" : "#f1f5f9",
+                      color: hasDrive ? "#166534" : "#64748b",
+                      whiteSpace: "nowrap",
+                    }}>
+                      {hasDrive ? "Drive vinculado" : "Sin carpeta Drive"}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <p style={{ margin: 0, fontSize: "0.75rem", color: "#64748B", lineHeight: 1.45 }}>
+            Al aprobar, se enviará un correo de bienvenida a <strong>{request.email}</strong> y se autorizará ese correo como solo lectura en las carpetas de Google Drive seleccionadas.
+          </p>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.65rem", marginTop: "0.25rem" }}>
+            <button type="button" onClick={onClose} style={{ padding: "0.6rem 1.15rem", borderRadius: "8px", border: "1px solid #CBD5E1", background: "#F8FAFC", color: "#334155", fontWeight: 600, cursor: "pointer" }}>Cancelar</button>
+            <button type="submit" disabled={submitting} style={{ padding: "0.6rem 1.25rem", borderRadius: "8px", border: "none", background: "#FCA311", color: "#14213D", fontWeight: 800, cursor: submitting ? "not-allowed" : "pointer", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
+              <UserCheck size={15} />
+              {submitting ? "Aprobando..." : "Aprobar y Notificar"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function RejectRequestModal({ isOpen, onClose, request, onSuccess }) {
+  const [reason, setReason] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (isOpen) { setReason(""); setError(""); }
+  }, [isOpen, request]);
+
+  if (!isOpen || !request) return null;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError("");
+    try {
+      await rejectAccessRequest({ requestId: request.id, rejectionReason: reason });
+      onSuccess?.(request);
+      onClose();
+    } catch (err) {
+      setError(err?.message || "No se pudo rechazar la solicitud.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.58)", backdropFilter: "blur(3px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1300, padding: "1rem" }}>
+      <div style={{ width: "100%", maxWidth: "440px", background: "#FFFFFF", borderRadius: "16px", overflow: "hidden", boxShadow: "0 24px 48px rgba(0,0,0,0.25)" }}>
+        <div style={{ background: "#991b1b", padding: "1.15rem 1.4rem", display: "flex", justifyContent: "space-between", alignItems: "center", color: "white" }}>
+          <h3 style={{ margin: 0, fontWeight: 800, fontSize: "1rem", color: "white", display: "flex", alignItems: "center", gap: "0.45rem" }}>
+            <XCircle size={18} /> Rechazar Solicitud
+          </h3>
+          <button type="button" onClick={onClose} style={{ color: "rgba(255,255,255,0.75)", background: "none", border: "none", cursor: "pointer" }}><X size={18} /></button>
+        </div>
+        <form onSubmit={handleSubmit} style={{ padding: "1.35rem", display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+          {error && <div style={{ background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", padding: "0.6rem 0.8rem", borderRadius: "8px", fontSize: "0.82rem" }}>{error}</div>}
+          <p style={{ margin: 0, fontSize: "0.86rem", color: "#334155" }}>
+            ¿Deseas rechazar el acceso para <strong>{request.full_name}</strong> ({request.email})?
+          </p>
+          <div>
+            <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#14213D", marginBottom: "0.3rem" }}>Motivo (opcional, visible para el solicitante)</label>
+            <textarea
+              rows={3}
+              value={reason}
+              onChange={e => setReason(e.target.value)}
+              placeholder="Ej. Tu correo no figura en el listado de inscritos."
+              style={{ width: "100%", padding: "0.55rem 0.75rem", border: "1px solid #CBD5E1", borderRadius: "8px", fontSize: "0.82rem", boxSizing: "border-box", resize: "vertical" }}
+            />
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem" }}>
+            <button type="button" onClick={onClose} style={{ padding: "0.55rem 1.05rem", borderRadius: "8px", border: "1px solid #CBD5E1", background: "#F8FAFC", cursor: "pointer", fontWeight: 600 }}>Cancelar</button>
+            <button type="submit" disabled={submitting} style={{ padding: "0.55rem 1.15rem", borderRadius: "8px", border: "none", background: "#dc2626", color: "white", fontWeight: 700, cursor: submitting ? "not-allowed" : "pointer" }}>
+              {submitting ? "Rechazando..." : "Confirmar Rechazo"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 // ─── COMPONENTE PRINCIPAL ────────────────────────────────────
 export default function UserManagement() {
   const { currentUser } = useAuth();
   const roleAuth = currentUser?.role;
 
   const [users, setUsers] = useState([]);
+  const [programsList, setProgramsList] = useState([]);
+  const [accessRequests, setAccessRequests] = useState([]);
+  const [requestsMissingTable, setRequestsMissingTable] = useState(false);
+  const [requestStatusFilter, setRequestStatusFilter] = useState("pending");
+  const [approveModalReq, setApproveModalReq] = useState(null);
+  const [rejectModalReq, setRejectModalReq] = useState(null);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [viewRole, setViewRole] = useState("student");
@@ -1158,12 +1416,20 @@ export default function UserManagement() {
       const [
         { data: uProfiles },
         { data: tProfiles },
-        { data: allEnrollments }
+        { data: allEnrollments },
+        { data: allPrograms },
+        reqRes,
       ] = await Promise.all([
         supabase.from("users_profile").select("*").order("created_at", { ascending: false }),
         supabase.from("teacher_profiles").select("*"),
-        supabase.from("enrollments").select("student_id, program_id, diploma_programs(id, title, program_type)")
+        supabase.from("enrollments").select("student_id, program_id, diploma_programs(id, title, program_type)"),
+        supabase.from("diploma_programs").select("id, title, program_type, drive_folder_id").order("title", { ascending: true }),
+        fetchAccessRequests().catch(() => ({ requests: [], missingTable: false })),
       ]);
+
+      setProgramsList(allPrograms || []);
+      setAccessRequests(reqRes?.requests || []);
+      setRequestsMissingTable(Boolean(reqRes?.missingTable));
 
       const teacherMap = new Map();
       if (tProfiles) tProfiles.forEach(tp => { if (tp.user_id) teacherMap.set(String(tp.user_id), tp); });
@@ -1220,16 +1486,46 @@ export default function UserManagement() {
 
   const handleToggleStatus = async (user) => {
     setProcessingId(user.id);
+    const nextActive = !user.is_active;
     try {
-      await supabase.from("users_profile").update({ is_active: !user.is_active }).eq("id", user.id);
+      await supabase.from("users_profile").update({ is_active: nextActive }).eq("id", user.id);
+      syncDrivePermission({
+        action: nextActive ? "grant_all_user" : "revoke_all_user",
+        userId: user.id,
+      });
       fetchUsers();
     } catch (err) { console.error(err); }
     finally { setProcessingId(null); setConfirmDeactivate(null); }
   };
 
+  const handleDeleteRequest = async (req) => {
+    if (!window.confirm(`¿Eliminar definitivamente la solicitud de ${req.full_name} (${req.email})?`)) return;
+    setProcessingId(req.id);
+    try {
+      await deleteAccessRequest(req.id);
+      setGlobalToast({ type: "success", text: `Solicitud de ${req.email} eliminada.` });
+      setTimeout(() => setGlobalToast(null), 4000);
+      fetchUsers();
+    } catch (err) {
+      setGlobalToast({ type: "error", text: err?.message || "No se pudo eliminar la solicitud." });
+      setTimeout(() => setGlobalToast(null), 4500);
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const pendingCount = accessRequests.filter(r => r.status === "pending").length;
+  const filteredRequests = accessRequests.filter(r => {
+    if (r.status !== requestStatusFilter) return false;
+    if (!searchTerm) return true;
+    const t = searchTerm.toLowerCase();
+    return r.full_name?.toLowerCase().includes(t) || r.email?.toLowerCase().includes(t);
+  });
+
   const counts = {
     student: users.filter(u => u.role === "student").length,
     teacher: users.filter(u => u.role === "teacher").length,
+    requests: pendingCount,
   };
 
   return (
@@ -1329,13 +1625,14 @@ export default function UserManagement() {
       )}
 
       {/* Stats */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "1rem", marginBottom: "1.75rem" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "1rem", marginBottom: "1.75rem" }}>
         {[
           { label: "Estudiantes", count: counts.student, icon: <Users size={20} />, role: "student", color: "#3730a3", bg: "#e0e7ff" },
           { label: "Profesores", count: counts.teacher, icon: <GraduationCap size={20} />, role: "teacher", color: "#065f46", bg: "#d1fae5" },
+          { label: "Solicitudes Pendientes", count: counts.requests, icon: <Clock size={20} />, role: "requests", color: counts.requests > 0 ? "#92400e" : "#475569", bg: counts.requests > 0 ? "#fef3c7" : "#f1f5f9" },
         ].map(stat => (
           <div key={stat.role} onClick={() => setViewRole(stat.role)} style={{
-            background: "white", borderRadius: "12px", padding: "1.25rem 1.5rem", border: viewRole === stat.role ? "2px solid var(--gold-dark)" : "1px solid var(--border-color)",
+            background: "white", borderRadius: "12px", padding: "1.25rem 1.5rem", border: viewRole === stat.role ? "2px solid var(--gold-dark)" : (stat.role === "requests" && stat.count > 0 ? "1.5px solid #FCA311" : "1px solid var(--border-color)"),
             cursor: "pointer", transition: "all 0.2s", boxShadow: viewRole === stat.role ? "0 4px 12px rgba(252,163,17,0.15)" : "var(--shadow-sm)"
           }}>
             <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
@@ -1353,29 +1650,155 @@ export default function UserManagement() {
 
       {/* Tabs + Search */}
       <div style={{ background: "white", borderRadius: "12px", border: "1px solid var(--border-color)", overflow: "hidden", boxShadow: "var(--shadow-sm)", marginBottom: "1.5rem" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "1rem 1.5rem", borderBottom: "1px solid var(--border-color)" }}>
-          <div style={{ display: "flex", gap: "0.5rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", padding: "1rem 1.5rem", borderBottom: "1px solid var(--border-color)" }}>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             {[
               { id: "student", label: "Estudiantes", count: counts.student },
               { id: "teacher", label: "Profesores", count: counts.teacher },
+              { id: "requests", label: "Solicitudes", count: counts.requests },
             ].map(tab => (
               <button key={tab.id} onClick={() => setViewRole(tab.id)} style={{
                 padding: "0.5rem 1rem", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: 600, fontSize: "0.84rem",
                 background: viewRole === tab.id ? "var(--gold-subtle)" : "transparent",
                 color: viewRole === tab.id ? "var(--gold-dark)" : "var(--text-muted)", transition: "all 0.15s"
               }}>
-                {tab.label} <span style={{ fontSize: "0.75rem", background: viewRole === tab.id ? "var(--gold-dark)" : "#e2e8f0", color: viewRole === tab.id ? "white" : "var(--text-muted)", borderRadius: "10px", padding: "0.1rem 0.45rem", marginLeft: "0.3rem", fontWeight: 700 }}>{tab.count}</span>
+                {tab.label} <span style={{ fontSize: "0.75rem", background: viewRole === tab.id ? "var(--gold-dark)" : (tab.id === "requests" && tab.count > 0 ? "#FCA311" : "#e2e8f0"), color: viewRole === tab.id ? "white" : (tab.id === "requests" && tab.count > 0 ? "#14213D" : "var(--text-muted)"), borderRadius: "10px", padding: "0.1rem 0.45rem", marginLeft: "0.3rem", fontWeight: 700 }}>{tab.count}</span>
               </button>
             ))}
           </div>
           <input
-            type="text" placeholder={viewRole === "student" ? "Buscar estudiante..." : "Buscar profesor..."}
+            type="text" placeholder={viewRole === "requests" ? "Buscar solicitud..." : (viewRole === "student" ? "Buscar estudiante..." : "Buscar profesor...")}
             value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
             style={{ padding: "0.5rem 1rem", border: "1px solid var(--border-color)", borderRadius: "8px", fontSize: "0.84rem", minWidth: "220px" }}
           />
         </div>
 
-        {/* TABLE */}
+        {/* CONTENIDO: SOLICITUDES O TABLA DE USUARIOS */}
+        {viewRole === "requests" ? (
+          <div>
+            {requestsMissingTable ? (
+              <div style={{ margin: "1.25rem", padding: "1rem 1.2rem", borderRadius: "10px", background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", fontSize: "0.85rem", lineHeight: 1.5 }}>
+                <strong>Migración pendiente:</strong> Para habilitar la bandeja de solicitudes con Google y permisos privados de Drive, ejecuta en Supabase SQL Editor el archivo <code>supabase/migrations/20261229020000_google_access_requests_and_drive_permissions.sql</code>.
+              </div>
+            ) : (
+              <>
+                <div style={{ display: "flex", gap: "0.5rem", padding: "0.85rem 1.5rem", background: "#F8FAFC", borderBottom: "1px solid var(--border-color)", flexWrap: "wrap" }}>
+                  {[
+                    { id: "pending", label: "Pendientes", count: accessRequests.filter(r => r.status === "pending").length },
+                    { id: "rejected", label: "Rechazadas", count: accessRequests.filter(r => r.status === "rejected").length },
+                    { id: "approved", label: "Aprobadas", count: accessRequests.filter(r => r.status === "approved").length },
+                  ].map(st => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setRequestStatusFilter(st.id)}
+                      style={{
+                        padding: "0.35rem 0.85rem",
+                        borderRadius: "999px",
+                        border: requestStatusFilter === st.id ? "1.5px solid #14213D" : "1px solid #CBD5E1",
+                        background: requestStatusFilter === st.id ? "#14213D" : "#FFFFFF",
+                        color: requestStatusFilter === st.id ? "#FFFFFF" : "#475569",
+                        fontSize: "0.78rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {st.label} ({st.count})
+                    </button>
+                  ))}
+                </div>
+
+                <div className="admin-table-wrapper">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Solicitante</th>
+                        <th>Fecha</th>
+                        <th>Estado</th>
+                        <th>Detalle</th>
+                        <th style={{ textAlign: "center" }}>Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {loading ? (
+                        <tr><td colSpan={5} style={{ textAlign: "center", color: "var(--text-muted)", padding: "2.5rem" }}>Cargando solicitudes...</td></tr>
+                      ) : filteredRequests.length === 0 ? (
+                        <tr><td colSpan={5} style={{ textAlign: "center", color: "var(--text-muted)", padding: "2.5rem" }}>No hay solicitudes en esta categoría.</td></tr>
+                      ) : filteredRequests.map(req => (
+                        <tr key={req.id}>
+                          <td>
+                            <div className="user-cell">
+                              {req.avatar_url ? (
+                                <img src={req.avatar_url} alt={req.full_name} style={{ width: 36, height: 36, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }} />
+                              ) : (
+                                <Initials name={req.full_name} size={36} />
+                              )}
+                              <div>
+                                <div className="user-name">{req.full_name}</div>
+                                <div className="user-email">{req.email}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                            {new Date(req.created_at).toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" })}
+                          </td>
+                          <td>
+                            {req.status === "pending" && (
+                              <span style={{ background: "#fef3c7", color: "#92400e", padding: "0.22rem 0.6rem", borderRadius: "12px", fontSize: "0.72rem", fontWeight: 700 }}>Pendiente</span>
+                            )}
+                            {req.status === "approved" && (
+                              <span style={{ background: "#d1fae5", color: "#065f46", padding: "0.22rem 0.6rem", borderRadius: "12px", fontSize: "0.72rem", fontWeight: 700 }}>Aprobada</span>
+                            )}
+                            {req.status === "rejected" && (
+                              <span style={{ background: "#fee2e2", color: "#991b1b", padding: "0.22rem 0.6rem", borderRadius: "12px", fontSize: "0.72rem", fontWeight: 700 }}>Rechazada</span>
+                            )}
+                          </td>
+                          <td style={{ fontSize: "0.78rem", color: "#475569", maxWidth: "220px" }}>
+                            {req.status === "approved" && (req.assigned_role === "teacher" ? "Profesor" : "Estudiante")}
+                            {req.status === "rejected" && (req.rejection_reason || "Sin motivo especificado")}
+                            {req.status === "pending" && "Cuenta Google verificada"}
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", gap: "0.4rem", justifyContent: "center", alignItems: "center" }}>
+                              {req.status !== "approved" && (
+                                <button
+                                  type="button"
+                                  onClick={() => setApproveModalReq(req)}
+                                  style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.35rem 0.75rem", background: "#14213D", color: "#FCA311", border: "none", borderRadius: "6px", cursor: "pointer", fontSize: "0.74rem", fontWeight: 700 }}
+                                >
+                                  <UserCheck size={13} /> Aprobar
+                                </button>
+                              )}
+                              {req.status === "pending" && (
+                                <button
+                                  type="button"
+                                  onClick={() => setRejectModalReq(req)}
+                                  style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.35rem 0.7rem", background: "#fef2f2", color: "#dc2626", border: "1px solid #fecaca", borderRadius: "6px", cursor: "pointer", fontSize: "0.74rem", fontWeight: 700 }}
+                                >
+                                  <XCircle size={13} /> Rechazar
+                                </button>
+                              )}
+                              {req.status === "rejected" && (
+                                <button
+                                  type="button"
+                                  disabled={processingId === req.id}
+                                  onClick={() => handleDeleteRequest(req)}
+                                  style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.35rem 0.65rem", background: "#fef2f2", color: "#dc2626", border: "1px solid #fecaca", borderRadius: "6px", cursor: "pointer", fontSize: "0.74rem", fontWeight: 700 }}
+                                >
+                                  <Trash2 size={12} /> Eliminar
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        ) : (
         <div className="admin-table-wrapper">
           <table className="admin-table">
             <thead>
@@ -1505,14 +1928,47 @@ export default function UserManagement() {
             </tbody>
           </table>
         </div>
+        )}
       </div>
 
       {/* DRAWERS */}
-      {viewRole === "student" ? (
+      {viewRole === "student" && (
         <StudentDrawer isOpen={drawerOpen} onClose={() => setDrawerOpen(false)} student={drawerUser} onRefresh={fetchUsers} onDeleteRequest={setConfirmDelete} onResendRequest={setConfirmResend} />
-      ) : (
+      )}
+      {viewRole === "teacher" && (
         <TeacherDrawer isOpen={drawerOpen} onClose={() => setDrawerOpen(false)} teacher={drawerUser} onRefresh={fetchUsers} onDeleteRequest={setConfirmDelete} onResendRequest={setConfirmResend} />
       )}
+
+      {/* MODALES SOLICITUDES GOOGLE */}
+      <ApproveRequestModal
+        isOpen={!!approveModalReq}
+        onClose={() => setApproveModalReq(null)}
+        request={approveModalReq}
+        programs={programsList}
+        onSuccess={(res, req, role) => {
+          fetchUsers();
+          const roleLbl = role === "teacher" ? "Profesor" : "Estudiante";
+          const emailNote = res?.emailSent
+            ? "Correo enviado."
+            : (res?.emailSimulated ? "Aviso: sin RESEND_API_KEY." : "No se envió el correo.");
+          const warnNote = res?.warnings?.length ? ` (${res.warnings[0]})` : "";
+          setGlobalToast({
+            type: res?.warnings?.length ? "success" : "success",
+            text: `${req.full_name} aprobado como ${roleLbl}. ${emailNote}${warnNote}`,
+          });
+          setTimeout(() => setGlobalToast(null), 6000);
+        }}
+      />
+      <RejectRequestModal
+        isOpen={!!rejectModalReq}
+        onClose={() => setRejectModalReq(null)}
+        request={rejectModalReq}
+        onSuccess={(req) => {
+          fetchUsers();
+          setGlobalToast({ type: "success", text: `Solicitud de ${req.full_name} marcada como rechazada.` });
+          setTimeout(() => setGlobalToast(null), 4500);
+        }}
+      />
 
       {/* CREATE MODAL */}
       <CreateUserModal isOpen={showCreateModal} onClose={() => setShowCreateModal(false)} onSuccess={fetchUsers} />

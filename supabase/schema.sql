@@ -564,5 +564,44 @@ CREATE TABLE IF NOT EXISTS public.question_bank_items (
   CONSTRAINT question_bank_items_folder_id_fkey FOREIGN KEY (folder_id) REFERENCES public.question_bank_folders(id) ON DELETE SET NULL
 );
 
+-- ========================================================================================
+-- SOLICITUDES DE ACCESO CON GOOGLE Y PERMISOS PRIVADOS DE GOOGLE DRIVE
+-- ========================================================================================
+
+CREATE TABLE IF NOT EXISTS public.access_requests (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  auth_user_id uuid NOT NULL UNIQUE,
+  email character varying NOT NULL,
+  full_name character varying NOT NULL,
+  avatar_url text,
+  status character varying(20) NOT NULL DEFAULT 'pending'::character varying
+    CHECK (status::text = ANY (ARRAY['pending'::character varying, 'approved'::character varying, 'rejected'::character varying]::text[])),
+  assigned_role character varying(20)
+    CHECK (assigned_role IS NULL OR assigned_role::text = ANY (ARRAY['student'::character varying, 'teacher'::character varying]::text[])),
+  reviewed_by uuid,
+  reviewed_at timestamp with time zone,
+  rejection_reason text,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  updated_at timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT access_requests_pkey PRIMARY KEY (id),
+  CONSTRAINT access_requests_auth_user_id_fkey FOREIGN KEY (auth_user_id) REFERENCES auth.users(id) ON DELETE CASCADE,
+  CONSTRAINT access_requests_reviewed_by_fkey FOREIGN KEY (reviewed_by) REFERENCES public.users_profile(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.drive_folder_permissions (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  program_id uuid NOT NULL,
+  user_id uuid NOT NULL,
+  email character varying NOT NULL,
+  drive_folder_id text NOT NULL,
+  permission_id text NOT NULL,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  updated_at timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT drive_folder_permissions_pkey PRIMARY KEY (id),
+  CONSTRAINT drive_folder_permissions_unique UNIQUE (program_id, user_id, drive_folder_id),
+  CONSTRAINT dfp_program_id_fkey FOREIGN KEY (program_id) REFERENCES public.diploma_programs(id) ON DELETE CASCADE,
+  CONSTRAINT dfp_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users_profile(id) ON DELETE CASCADE
+);
+
 
 

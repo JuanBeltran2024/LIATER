@@ -1292,10 +1292,89 @@ function moverArchivo(file, targetFolder) {
 
 function garantizarPermisosDeLectura(file) {
   try {
-    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    // Mantener el video estrictamente privado (hereda permisos reader por correo desde la carpeta del programa)
+    file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
   } catch (e) {
-    // Si no se tienen permisos de administración sobre el archivo, continuar sin romper el flujo
+    console.warn("No se pudo ajustar privacidad del archivo '" + file.getName() + "': " + e.message);
   }
+  aplicarBloqueoDescargaDrive(file.getId());
+}
+
+/**
+ * Desactiva botones de descarga, impresión y copia para lectores mediante Drive API v3.
+ */
+function aplicarBloqueoDescargaDrive(fileId) {
+  try {
+    var url = "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?supportsAllDrives=true";
+    var res = UrlFetchApp.fetch(url, {
+      method: "patch",
+      contentType: "application/json",
+      headers: {
+        Authorization: "Bearer " + ScriptApp.getOAuthToken()
+      },
+      payload: JSON.stringify({
+        copyRequiresWriterPermission: true
+      }),
+      muteHttpExceptions: true
+    });
+    var code = res.getResponseCode();
+    if (code >= 400) {
+      console.warn("Aviso al bloquear descarga para fileId " + fileId + " (HTTP " + code + "): " + res.getContentText());
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.warn("Error aplicando copyRequiresWriterPermission a " + fileId + ": " + e.message);
+    return false;
+  }
+}
+
+/**
+ * Utilidad manual de una sola ejecución:
+ * Recorre todas las carpetas dentro de PROGRAMAS - LIATER y blinda todos los videos existentes
+ * (elimina enlace público y bloquea descarga/impresión/copia para lectores).
+ */
+function blindarVideosExistentesEnDrive() {
+  console.log("=================================================");
+  console.log("🔒 BLINDANDO VIDEOS EXISTENTES EN GOOGLE DRIVE");
+  console.log("=================================================");
+
+  var config = obtenerConfiguracion();
+  if (!config) return;
+
+  var rootFolder = abrirCarpetaRaiz(config.rootFolderId);
+  if (!rootFolder) return;
+
+  var procesados = 0;
+  var carpetasVisitadas = 0;
+  var cola = [rootFolder];
+
+  while (cola.length > 0 && carpetasVisitadas < 400) {
+    var carpeta = cola.shift();
+    carpetasVisitadas++;
+
+    var archivos = carpeta.getFiles();
+    while (archivos.hasNext()) {
+      var archivo = archivos.next();
+      if (esArchivoVideo(archivo)) {
+        garantizarPermisosDeLectura(archivo);
+        procesados++;
+        console.log("   🔒 Blindado: " + archivo.getName());
+      }
+    }
+
+    var subcarpetas = carpeta.getFolders();
+    while (subcarpetas.hasNext()) {
+      var sub = subcarpetas.next();
+      if (!esCarpetaExcluida(sub.getName())) {
+        cola.push(sub);
+      }
+    }
+  }
+
+  console.log("=================================================");
+  console.log("✅ Blindaje completado. Carpetas revisadas: " + carpetasVisitadas + " | Videos blindados: " + procesados);
+  console.log("=================================================");
 }
 
 function limpiarTexto(str) {

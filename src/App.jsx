@@ -17,7 +17,13 @@ function AuthHashListener() {
 
   React.useEffect(() => {
     const hash = window.location.hash || '';
-    if (hash && (hash.includes('type=invite') || hash.includes('type=recovery') || hash.includes('type=signup') || hash.includes('error_code='))) {
+    if (
+      hash &&
+      (hash.includes('type=invite') ||
+        hash.includes('type=recovery') ||
+        hash.includes('type=signup') ||
+        (hash.includes('error_code=') && location.pathname !== '/login'))
+    ) {
       if (location.pathname !== '/update-password') {
         navigate(`/update-password${hash}`, { replace: true });
       }
@@ -32,6 +38,7 @@ function AuthHashListener() {
 // 1. Públicas y Autenticación
 const Home = React.lazy(() => import('./pages/public/Home'));
 const Login = React.lazy(() => import('./pages/public/Login'));
+const AccessPending = React.lazy(() => import('./pages/public/AccessPending'));
 const UpdatePassword = React.lazy(() => import('./pages/public/UpdatePassword'));
 const Support = React.lazy(() => import('./pages/public/Support'));
 
@@ -103,6 +110,7 @@ function App() {
             {/* --- RUTAS PÚBLICAS --- */}
             <Route path="/" element={<Home />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/solicitud-acceso" element={<AccessPending />} />
             <Route path="/update-password" element={<UpdatePassword />} />
             
             {/* --- RUTAS PRIVADAS (PLATAFORMA) --- */}

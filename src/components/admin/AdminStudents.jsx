@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabaseClient';
+import { syncDrivePermission } from '@/services/accessService';
 import { X, CheckCircle, Plus, Trash2, Eye, UserPlus, Search, Users, Calendar, AlertCircle } from 'lucide-react';
 import { formatShortDate } from '@/utils/dateUtils';
 import { ConfirmModal } from './AdminShared';
@@ -55,6 +56,7 @@ export function EnrollStudentDrawer({ programId, programTitle, enrolledStudents,
         program_id: programId,
       }]);
       if (error) throw error;
+      syncDrivePermission({ action: 'grant', userId: student.id, programId });
       setSuccessMsg(`✓ ${student.full_name} inscrito correctamente.`);
       setAllStudents(prev => prev.filter(s => s.id !== student.id));
       if (onRefresh) onRefresh();
@@ -329,6 +331,10 @@ export default function AlumnosTab({ enrolledStudents = [], programId, programTi
         .eq('id', studentToUnenroll.id);
 
       if (error) throw error;
+      const targetUserId = studentToUnenroll.student_id || studentToUnenroll.users_profile?.id;
+      if (targetUserId) {
+        syncDrivePermission({ action: 'revoke', userId: targetUserId, programId });
+      }
       setStudentToUnenroll(null);
       if (onRefresh) onRefresh();
     } catch (err) {

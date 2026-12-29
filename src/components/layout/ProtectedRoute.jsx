@@ -2,7 +2,7 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 
 export default function ProtectedRoute({ children, allowedRoles }) {
-  const { currentUser, loading } = useAuth();
+  const { currentUser, accessRequest, loading } = useAuth();
 
   if (loading) {
     return (
@@ -13,6 +13,9 @@ export default function ProtectedRoute({ children, allowedRoles }) {
   }
 
   if (!currentUser) {
+    if (accessRequest) {
+      return <Navigate to="/solicitud-acceso" replace />;
+    }
     return <Navigate to="/login" replace />;
   }
 

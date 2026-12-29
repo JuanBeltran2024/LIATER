@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Save, AlertCircle, CheckCircle, Upload, Trash2, Image as ImageIcon, Eye, EyeOff, Video, MessageCircle, Folder, X } from 'lucide-react';
+import { Save, AlertCircle, CheckCircle, Upload, Trash2, Image as ImageIcon, Eye, EyeOff, Video, MessageCircle, Folder, X, ShieldCheck, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { supabase } from '@/lib/supabaseClient';
 import { uploadProgramCover } from '@/services/programService';
+import { syncDrivePermission } from '@/services/accessService';
 
 export default function AdminSettingsTab() {
   const { currentUser } = useAuth();
@@ -33,6 +34,43 @@ export default function AdminSettingsTab() {
   // Estados para modal de eliminación
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+
+  // Estados para sincronización y blindaje de Google Drive
+  const [hardenExistingFiles, setHardenExistingFiles] = useState(true);
+  const [syncingDrive, setSyncingDrive] = useState(false);
+  const [driveSyncFeedback, setDriveSyncFeedback] = useState(null);
+
+  const handleSyncDrive = async () => {
+    setSyncingDrive(true);
+    setDriveSyncFeedback(null);
+    const res = await syncDrivePermission({
+      action: 'sync_program',
+      programId,
+      hardenExistingFiles,
+    });
+    setSyncingDrive(false);
+
+    if (res.ok) {
+      const d = res.data || {};
+      const h = d.hardened;
+      const parts = [
+        `Accesos autorizados: ${d.granted ?? 0}`,
+        `Revocados: ${d.revoked ?? 0}`,
+      ];
+      if (h) {
+        parts.push(`Archivos blindados: ${h.filesProcessed ?? 0} (${h.publicPermissionsRemoved ?? 0} enlaces públicos removidos)`);
+      }
+      setDriveSyncFeedback({
+        type: d.warnings?.length ? 'warning' : 'success',
+        text: parts.join(' · ') + (d.warnings?.length ? ` — Avisos: ${d.warnings.slice(0, 2).join('; ')}` : ''),
+      });
+    } else {
+      setDriveSyncFeedback({
+        type: 'error',
+        text: res.warning || 'No se pudo sincronizar Google Drive.',
+      });
+    }
+  };
 
   useEffect(() => {
     async function fetchProgram() {
@@ -386,6 +424,71 @@ export default function AdminSettingsTab() {
             <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: '4px 0 0' }}>
               Los PDFs y presentaciones que suban los profesores para las clases de este curso se guardarán automáticamente en esta carpeta.
             </p>
+
+            {driveFolderId.trim() && (
+              <div style={{
+                marginTop: '0.85rem',
+                padding: '0.95rem 1.1rem',
+                borderRadius: '10px',
+                background: '#F8FAFC',
+                border: '1px solid #CBD5E1',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.65rem',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#14213D', fontWeight: 700, fontSize: '0.85rem' }}>
+                    <ShieldCheck size={16} color="#FCA311" />
+                    <span>Permisos y Protección en Google Drive</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={syncingDrive}
+                    onClick={handleSyncDrive}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.45rem',
+                      padding: '0.5rem 0.95rem',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: '#14213D',
+                      color: '#FFFFFF',
+                      fontSize: '0.8rem',
+                      fontWeight: 700,
+                      cursor: syncingDrive ? 'not-allowed' : 'pointer',
+                      opacity: syncingDrive ? 0.7 : 1,
+                    }}
+                  >
+                    <RefreshCw size={14} />
+                    {syncingDrive ? 'Sincronizando...' : 'Sincronizar Drive ahora'}
+                  </button>
+                </div>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', color: '#334155', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={hardenExistingFiles}
+                    onChange={(e) => setHardenExistingFiles(e.target.checked)}
+                  />
+                  <span>Blindar archivos existentes (quitar enlace público y bloquear descarga en videos y PDFs de solo lectura)</span>
+                </label>
+
+                {driveSyncFeedback && (
+                  <div style={{
+                    padding: '0.55rem 0.8rem',
+                    borderRadius: '8px',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    background: driveSyncFeedback.type === 'error' ? '#fef2f2' : driveSyncFeedback.type === 'warning' ? '#fffbeb' : '#f0fdf4',
+                    color: driveSyncFeedback.type === 'error' ? '#dc2626' : driveSyncFeedback.type === 'warning' ? '#b45309' : '#15803d',
+                    border: `1px solid ${driveSyncFeedback.type === 'error' ? '#fecaca' : driveSyncFeedback.type === 'warning' ? '#fde68a' : '#bbf7d0'}`,
+                  }}>
+                    {driveSyncFeedback.text}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* SECCIÓN DE GESTIÓN DE PORTADA */}

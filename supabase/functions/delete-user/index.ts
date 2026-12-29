@@ -1,4 +1,9 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  getGoogleAccessToken,
+  normalizeDriveFolderId,
+  revokeDriveFolderReader,
+} from "../_shared/googleDrive.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -100,6 +105,39 @@ Deno.serve(async (req: Request) => {
     }
 
     console.log(`[delete-user] Iniciando eliminación del usuario ${targetProfile.email} (${targetProfile.id})`);
+
+    // ── 6.5. Revocar permisos en Google Drive (no bloqueante) ────────
+    try {
+      const [{ data: trackedPerms }, { data: userEnr }] = await Promise.all([
+        supabaseAdmin.from("drive_folder_permissions").select("*").eq("user_id", targetProfile.id),
+        supabaseAdmin
+          .from("enrollments")
+          .select("diploma_programs(drive_folder_id)")
+          .eq("student_id", targetProfile.id),
+      ]);
+
+      const folderMap = new Map<string, string | null>();
+      (trackedPerms || []).forEach((row: any) => folderMap.set(row.drive_folder_id, row.permission_id));
+      (userEnr || []).forEach((enr: any) => {
+        const fId = normalizeDriveFolderId(enr.diploma_programs?.drive_folder_id);
+        if (fId && !folderMap.has(fId)) folderMap.set(fId, null);
+      });
+
+      if (folderMap.size > 0) {
+        const gToken = await getGoogleAccessToken();
+        for (const [fId, pId] of folderMap.entries()) {
+          await revokeDriveFolderReader(gToken, fId, pId, targetProfile.email);
+        }
+      }
+
+      await supabaseAdmin.from("drive_folder_permissions").delete().eq("user_id", targetProfile.id);
+    } catch (driveErr) {
+      console.warn("[delete-user] Nota: no se pudieron revocar permisos en Drive:", driveErr);
+    }
+
+    if (targetProfile.auth_user_id) {
+      await supabaseAdmin.from("access_requests").delete().eq("auth_user_id", targetProfile.auth_user_id);
+    }
 
     // ── 7. Limpieza en cascada según el rol ───────────────────────────
     if (targetProfile.role === "student") {

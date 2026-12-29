@@ -74,7 +74,7 @@ function formatEmbedVideoUrl(url) {
   return trimmed;
 }
 
-function PrivateVideoPlayer({ videoUrl, title, studentName, isObscured = false }) {
+function PrivateVideoPlayer({ videoUrl, title, studentName, userEmail, isObscured = false }) {
   const iframeRef = useRef(null);
   const realEmbedUrl = formatEmbedVideoUrl(videoUrl);
   const isGoogleDrive = realEmbedUrl.includes('drive.google.com');
@@ -159,19 +159,20 @@ function PrivateVideoPlayer({ videoUrl, title, studentName, isObscured = false }
   }, [videoUrl, title, realEmbedUrl, isGoogleDrive]);
 
   return (
-    <div 
-      onContextMenu={(e) => e.preventDefault()}
-      style={{ 
-        position: 'relative', 
-        paddingBottom: '56.25%', 
-        height: 0, 
-        overflow: 'hidden', 
-        borderRadius: 'var(--radius-lg)', 
-        background: '#000',
-        userSelect: 'none',
-        WebkitUserSelect: 'none'
-      }}
-    >
+    <div>
+      <div 
+        onContextMenu={(e) => e.preventDefault()}
+        style={{ 
+          position: 'relative', 
+          paddingBottom: '56.25%', 
+          height: 0, 
+          overflow: 'hidden', 
+          borderRadius: 'var(--radius-lg)', 
+          background: '#000',
+          userSelect: 'none',
+          WebkitUserSelect: 'none'
+        }}
+      >
       <iframe
         ref={iframeRef}
         title={title}
@@ -217,6 +218,22 @@ function PrivateVideoPlayer({ videoUrl, title, studentName, isObscured = false }
         onContextMenu={(e) => e.preventDefault()}
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
       />
+      </div>
+
+      {isGoogleDrive && userEmail && (
+        <div style={{
+          marginTop: '0.6rem',
+          padding: '0.5rem 0.85rem',
+          borderRadius: '8px',
+          background: '#F8FAFC',
+          border: '1px solid #E2E8F0',
+          fontSize: '0.78rem',
+          color: '#475569',
+          lineHeight: 1.45,
+        }}>
+          Video protegido para tu cuenta de Google (<strong style={{ color: '#14213D' }}>{userEmail}</strong>). Si ves un aviso de acceso, verifica que esa sea la cuenta activa en tu navegador.
+        </div>
+      )}
     </div>
   );
 }
@@ -1949,6 +1966,7 @@ export default function ClassDetail() {
                 videoUrl={clsData.video_url}
                 title={clsData.title}
                 studentName={currentUser?.full_name || currentUser?.email}
+                userEmail={currentUser?.email}
                 isObscured={hasOpenModal}
               />
             ) : (

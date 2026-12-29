@@ -40,6 +40,8 @@ const Home = React.lazy(() => import('./pages/public/Home'));
 const Login = React.lazy(() => import('./pages/public/Login'));
 const AccessPending = React.lazy(() => import('./pages/public/AccessPending'));
 const UpdatePassword = React.lazy(() => import('./pages/public/UpdatePassword'));
+const PrivacyPolicy = React.lazy(() => import('./pages/public/PrivacyPolicy'));
+const TermsOfService = React.lazy(() => import('./pages/public/TermsOfService'));
 const Support = React.lazy(() => import('./pages/public/Support'));
 
 // 2. Portal General del Usuario
@@ -112,6 +114,8 @@ function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/solicitud-acceso" element={<AccessPending />} />
             <Route path="/update-password" element={<UpdatePassword />} />
+            <Route path="/privacidad" element={<PrivacyPolicy />} />
+            <Route path="/terminos" element={<TermsOfService />} />
             
             {/* --- RUTAS PRIVADAS (PLATAFORMA) --- */}
             <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
